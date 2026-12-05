@@ -10,6 +10,8 @@ services:
       - -c
       - wal_level=replica
       - -c
+      - max_prepared_transactions=100
+      - -c
       - max_wal_senders=10
       - -c
       - wal_keep_size=128MB
@@ -38,6 +40,19 @@ services:
       - hotel-replica-data:/var/lib/postgresql
       - ./db/start-replica.sh:/start-replica.sh:ro
 
+  payments:
+    image: postgres:18
+    command: ["postgres", "-c", "max_prepared_transactions=100"]
+    environment:
+      POSTGRES_DB: payments
+      POSTGRES_USER: hotel
+      POSTGRES_PASSWORD: hotel
+    ports:
+      - "15434:5432"
+    volumes:
+      - payments-data:/var/lib/postgresql
+      - ./db/payments.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
   cache:
     image: redis:8
     ports:
@@ -46,3 +61,4 @@ services:
 volumes:
   hotel-data:
   hotel-replica-data:
+  payments-data:

@@ -18,5 +18,5 @@ if [ ! -s "$PGDATA/PG_VERSION" ]; then
 fi
 
 exec postgres \
-    -c hot_standby=on \
+    -c max_prepared_transactions=100 -c hot_standby=on \
     -c listen_addresses='*'

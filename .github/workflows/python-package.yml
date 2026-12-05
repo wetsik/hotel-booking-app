@@ -52,6 +52,17 @@ jobs:
           docker compose logs replica
           exit 1
 
+      - name: Wait for payments database
+        run: |
+          for i in $(seq 1 60); do
+            if docker compose exec -T -e PGPASSWORD=hotel payments psql -h 127.0.0.1 -U hotel -d payments -tAc "SELECT count(*) FROM deposits"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs payments
+          exit 1
+
       - name: Run unit and integration tests
         run: python -m unittest -v
 

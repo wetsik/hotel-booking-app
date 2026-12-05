@@ -28,3 +28,9 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
     content_type text,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS decisions (
+    gid text PRIMARY KEY,
+    decision text NOT NULL CHECK (decision IN ('rollback', 'commit')),
+    completed boolean NOT NULL DEFAULT false
+);
