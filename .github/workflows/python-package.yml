@@ -63,6 +63,17 @@ jobs:
           docker compose logs payments
           exit 1
 
+      - name: Wait for Redis message broker
+        run: |
+          for i in $(seq 1 30); do
+            if docker compose exec -T broker redis-cli ping | grep -qx PONG; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs broker
+          exit 1
+
       - name: Run unit and integration tests
         run: python -m unittest -v
 

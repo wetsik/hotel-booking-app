@@ -53,6 +53,14 @@ services:
       - payments-data:/var/lib/postgresql
       - ./db/payments.sql:/docker-entrypoint-initdb.d/init.sql:ro
 
+  broker:
+    image: redis:8
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always"]
+    ports:
+      - "16380:6379"
+    volumes:
+      - broker-data:/data
+
   cache:
     image: redis:8
     ports:
@@ -62,3 +70,4 @@ volumes:
   hotel-data:
   hotel-replica-data:
   payments-data:
+  broker-data:
