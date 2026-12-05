@@ -38,13 +38,23 @@ class BookingService:
         if not stay.is_valid():
             return BookingResult("InvalidDates")
 
+        lock = getattr(self.store, "lock_room", None)
+        if lock is not None:
+            lock(room)
+
         if self.store.has_overlap(room, stay):
             return BookingResult("Unavailable")
 
         time.sleep(self.slow_step_seconds)
 
+        generate = getattr(self.store, "next_id", None)
+        reservation_id = (
+            generate() if generate is not None
+            else f"R{101 + self.store.count()}"
+        )
+
         reservation = Reservation(
-            f"R{101 + self.store.count()}",
+            reservation_id,
             guest,
             room,
             stay,

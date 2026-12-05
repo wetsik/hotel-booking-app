@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from datetime import date
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, select, text
+from uuid import uuid4
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from .date_range import DateRange
@@ -52,6 +53,15 @@ class ReservationRow(ReservationsTables):
 
 class PostgresReservationStore:
     """PostgreSQL implementation of the reservation store."""
+
+    def lock_room(self, room: Room) -> None:
+        self._session.execute(
+            text("SELECT number FROM rooms WHERE number = :number FOR UPDATE"),
+            {"number": room.number},
+        ).one()
+
+    def next_id(self) -> str:
+        return f"R{uuid4().hex}"
 
     def __init__(self, session: Session, rooms: list[Room]) -> None:
         self._session = session

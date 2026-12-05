@@ -51,6 +51,17 @@ class CountingReservationStore:
         self._store = store
         self._stats = stats
 
+    def lock_room(self, room: Room) -> None:
+        lock = getattr(self._store, "lock_room", None)
+        if lock is not None:
+            lock(room)
+
+    def next_id(self) -> str:
+        generate = getattr(self._store, "next_id", None)
+        if generate is not None:
+            return generate()
+        return f"R{101 + self.count()}"
+
     def count(self) -> int:
         self._stats.add("databaseQueries")
         return self._store.count()
