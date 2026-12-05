@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import re
+import hashlib
+import json
 import threading
 from contextlib import AbstractContextManager
 from datetime import date
 from pathlib import Path
 from typing import Any, Callable
 
-from fastapi import Body, FastAPI
+from fastapi import Body, FastAPI, Header
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
@@ -50,6 +52,12 @@ class CountingReservationStore:
     def __init__(self, store: IReservationStore, stats: Stats) -> None:
         self._store = store
         self._stats = stats
+
+    def claim_key(self, key, request_hash):
+        return self._store.claim_key(key, request_hash)
+
+    def finish_key(self, key, status, body, content_type):
+        self._store.finish_key(key, status, body, content_type)
 
     def lock_room(self, room: Room) -> None:
         lock = getattr(self._store, "lock_room", None)
@@ -168,19 +176,94 @@ def create_app(rooms: list[Room], unit_of_work: UnitOfWork, stats: Stats, cache:
         })
 
     @app.post("/reservations")
-    def reserve(body: Any = Body(None)) -> JSONResponse:
-        if not isinstance(body, dict) or not all(isinstance(body.get(field), str) and body[field] for field in FIELDS):
+    def reserve(
+        body: Any = Body(None),
+        idempotency_key: str | None = Header(
+            default=None, alias="Idempotency-Key"
+        ),
+    ) -> Response:
+        if not isinstance(body, dict) or not all(
+            isinstance(body.get(field), str) and body[field]
+            for field in FIELDS
+        ):
             return problem(400, "InvalidRequest", BODY_DETAIL)
-        check_in, check_out = parse_date(body["checkIn"]), parse_date(body["checkOut"])
-        if check_in is None or check_out is None:
-            return problem(400, "InvalidDates", DATE_DETAIL)
-        room = next((room for room in rooms if room.number == body["room"]), None)
-        if room is None:
-            return problem(400, "UnknownRoom", f"There is no room {body['room']}.")
+
+        if idempotency_key is not None and (
+            not idempotency_key.strip()
+            or len(idempotency_key) > 200
+        ):
+            return problem(
+                400, "InvalidKey", "Invalid Idempotency-Key."
+            )
+
+        request_hash = hashlib.sha256(
+            json.dumps(
+                body, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+        ).hexdigest()
+
+        def execute_booking(service):
+            check_in = parse_date(body["checkIn"])
+            check_out = parse_date(body["checkOut"])
+
+            if check_in is None or check_out is None:
+                return problem(400, "InvalidDates", DATE_DETAIL)
+
+            room = next(
+                (r for r in rooms if r.number == body["room"]),
+                None,
+            )
+
+            if room is None:
+                return problem(
+                    400, "UnknownRoom",
+                    f"There is no room {body['room']}."
+                )
+
+            result = service.reserve(
+                Guest(body["guestName"], body["guestEmail"]),
+                room,
+                DateRange(check_in, check_out),
+            )
+
+            return to_http(result)
 
         with unit_of_work() as service:
-            result = service.reserve(Guest(body["guestName"], body["guestEmail"]), room, DateRange(check_in, check_out))
-        return to_http(result)
+            if idempotency_key is None:
+                return execute_booking(service)
+
+            store = service.store
+
+            existing = store.claim_key(
+                idempotency_key, request_hash
+            )
+
+            if existing is not None:
+                if existing["request_hash"] != request_hash:
+                    return problem(
+                        422,
+                        "IdempotencyKeyConflict",
+                        "The key was used with a different request.",
+                    )
+
+                return Response(
+                    content=bytes(existing["response_body"]),
+                    status_code=existing["status_code"],
+                    headers={
+                        "Content-Type": existing["content_type"]
+                    },
+                )
+
+            response = execute_booking(service)
+
+            store.finish_key(
+                idempotency_key,
+                response.status_code,
+                response.body,
+                response.headers["content-type"],
+            )
+
+            return response
 
     @app.delete("/reservations/{reservation_id}")
     def cancel(reservation_id: str) -> Response:

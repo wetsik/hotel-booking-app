@@ -64,6 +64,14 @@ paths:
 
   /reservations:
     post:
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Reuse the same key for safe retries.
+          schema:
+            type: string
+            maxLength: 200
       operationId: reserve
       summary: Book a room for a stay
       requestBody:
@@ -73,6 +81,8 @@ paths:
             schema: { $ref: "#/components/schemas/ReservationRequest" }
             example: { guestName: Maya, guestEmail: maya@example.com, room: R7, checkIn: "2026-11-12", checkOut: "2026-11-14" }
       responses:
+        '422':
+          description: Idempotency key reused with a different payload.
         "201":
           description: Booked. The id names the new reservation.
           content:

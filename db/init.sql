@@ -19,3 +19,12 @@ CREATE TABLE reservations (
 
 INSERT INTO rooms (number, type)
 VALUES ('R7', 'Standard'), ('R8', 'Deluxe');
+
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+    key text PRIMARY KEY,
+    request_hash text NOT NULL,
+    status_code integer,
+    response_body bytea,
+    content_type text,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
