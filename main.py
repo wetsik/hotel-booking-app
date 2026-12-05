@@ -78,8 +78,29 @@ def run_api() -> None:
 
             store.save_changes()
 
+    replica_port = os.getenv("HOTEL_REPLICA_PORT", "15433")
+
+    replica_engine = create_engine(
+        f"postgresql+psycopg://hotel:hotel@localhost:{replica_port}/hotel",
+        pool_pre_ping=True,
+    )
+
+    @contextmanager
+    def replica_unit_of_work():
+        with Session(replica_engine) as session:
+            store = PostgresReservationStore(session, rooms)
+
+            yield BookingService(
+                rooms,
+                CountingReservationStore(store, stats),
+                notifications,
+            )
+
     uvicorn.run(
-        create_app(rooms, unit_of_work, stats, cache),
+        create_app(
+            rooms, unit_of_work, stats, cache,
+            replica_unit_of_work=replica_unit_of_work,
+        ),
         host="localhost",
         port=5080,
     )

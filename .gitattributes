@@ -1,0 +1,2 @@
+db/*.sh text eol=lf
+db/*.conf text eol=lf

@@ -41,6 +41,17 @@ jobs:
           docker compose logs db
           exit 1
 
+      - name: Wait for streaming replica
+        run: |
+          for i in $(seq 1 60); do
+            if docker compose exec -T -e PGPASSWORD=hotel replica psql -h 127.0.0.1 -U hotel -d hotel -tAc "SELECT pg_is_in_recovery()" | grep -qx t; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs replica
+          exit 1
+
       - name: Run unit and integration tests
         run: python -m unittest -v
 

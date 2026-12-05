@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import time
 import hashlib
 import json
 import threading
@@ -10,7 +11,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable
 
-from fastapi import Body, FastAPI, Header
+from fastapi import Body, FastAPI, Header, Cookie
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
@@ -123,7 +124,13 @@ def to_http(result: BookingResult) -> JSONResponse:
     return problem(400, "InvalidDates", "checkOut must be after checkIn.")
 
 
-def create_app(rooms: list[Room], unit_of_work: UnitOfWork, stats: Stats, cache: AvailabilityCache) -> FastAPI:
+def create_app(
+    rooms: list[Room],
+    unit_of_work: UnitOfWork,
+    stats: Stats,
+    cache: AvailabilityCache,
+    replica_unit_of_work: UnitOfWork | None = None,
+) -> FastAPI:
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
 
     @app.exception_handler(RequestValidationError)
@@ -174,6 +181,60 @@ def create_app(rooms: list[Room], unit_of_work: UnitOfWork, stats: Stats, cache:
             "rooms": [{"number": room.number, "type": room.type} for room in page],
             "next": page[-1].number if len(rest) > len(page) else None,
         })
+
+    def mark_write(response: Response) -> Response:
+        if response.status_code == 201:
+            response.set_cookie(
+                "hotel-wrote-at",
+                str(time.time()),
+                max_age=5,
+                httponly=True,
+                samesite="lax",
+            )
+        return response
+
+    @app.get("/reservations/{reservation_id}")
+    def get_reservation(
+        reservation_id: str,
+        wrote_at: str | None = Cookie(
+            default=None, alias="hotel-wrote-at"
+        ),
+    ) -> Response:
+        recent_write = False
+
+        try:
+            age = time.time() - float(wrote_at or "0")
+            recent_write = 0 <= age <= 5
+        except ValueError:
+            pass
+
+        use_primary = recent_write or replica_unit_of_work is None
+        source = "primary" if use_primary else "replica"
+
+        selected = (
+            unit_of_work if use_primary
+            else replica_unit_of_work
+        )
+
+        with selected() as service:
+            reservation = service.store.find(reservation_id)
+
+            if reservation is None:
+                response = problem(
+                    404, "NotFound",
+                    "Reservation not found."
+                )
+            else:
+                response = JSONResponse({
+                    "id": reservation.id,
+                    "room": reservation.room.number,
+                    "status": reservation.status.value,
+                    "checkIn": reservation.stay.check_in.isoformat(),
+                    "checkOut": reservation.stay.check_out.isoformat(),
+                })
+
+        response.headers["Hotel-Read-From"] = source
+        return response
 
     @app.post("/reservations")
     def reserve(
@@ -230,7 +291,7 @@ def create_app(rooms: list[Room], unit_of_work: UnitOfWork, stats: Stats, cache:
 
         with unit_of_work() as service:
             if idempotency_key is None:
-                return execute_booking(service)
+                return mark_write(execute_booking(service))
 
             store = service.store
 
@@ -246,13 +307,13 @@ def create_app(rooms: list[Room], unit_of_work: UnitOfWork, stats: Stats, cache:
                         "The key was used with a different request.",
                     )
 
-                return Response(
+                return mark_write(Response(
                     content=bytes(existing["response_body"]),
                     status_code=existing["status_code"],
                     headers={
                         "Content-Type": existing["content_type"]
                     },
-                )
+                ))
 
             response = execute_booking(service)
 
@@ -263,7 +324,7 @@ def create_app(rooms: list[Room], unit_of_work: UnitOfWork, stats: Stats, cache:
                 response.headers["content-type"],
             )
 
-            return response
+            return mark_write(response)
 
     @app.delete("/reservations/{reservation_id}")
     def cancel(reservation_id: str) -> Response:

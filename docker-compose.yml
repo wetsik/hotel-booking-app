@@ -5,6 +5,16 @@
 services:
   db:
     image: postgres:18
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=10
+      - -c
+      - wal_keep_size=128MB
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
     environment:
       POSTGRES_DB: hotel
       POSTGRES_USER: hotel
@@ -14,6 +24,19 @@ services:
     volumes:
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
       - hotel-data:/var/lib/postgresql
+      - ./db/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+
+  replica:
+    image: postgres:18
+    user: postgres
+    depends_on:
+      - db
+    entrypoint: ["/bin/sh", "/start-replica.sh"]
+    ports:
+      - "15433:5432"
+    volumes:
+      - hotel-replica-data:/var/lib/postgresql
+      - ./db/start-replica.sh:/start-replica.sh:ro
 
   cache:
     image: redis:8
@@ -22,3 +45,4 @@ services:
 
 volumes:
   hotel-data:
+  hotel-replica-data:

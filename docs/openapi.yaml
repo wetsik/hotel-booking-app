@@ -97,6 +97,53 @@ paths:
           description: Unavailable when the room is already booked.
 
   /reservations/{id}:
+    get:
+      summary: Get a reservation by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: hotel-wrote-at
+          in: cookie
+          required: false
+          description: Route recent writes to primary for five seconds.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Reservation found
+          headers:
+            Hotel-Read-From:
+              schema:
+                type: string
+                enum: [primary, replica]
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, room, status, checkIn, checkOut]
+                properties:
+                  id:
+                    type: string
+                  room:
+                    type: string
+                  status:
+                    type: string
+                  checkIn:
+                    type: string
+                    format: date
+                  checkOut:
+                    type: string
+                    format: date
+        '404':
+          description: Reservation not found or not yet replicated
+          headers:
+            Hotel-Read-From:
+              schema:
+                type: string
+                enum: [primary, replica]
     delete:
       operationId: cancel
       summary: Cancel a confirmed reservation
